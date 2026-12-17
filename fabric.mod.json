@@ -1,0 +1,12 @@
+{
+  "schemaVersion": 1,
+  "id": "bartekfx",
+  "version": "${version}",
+  "name": "BombaMod",
+  "description": "Panel BombaMod: lista graczy, motywy, lokalny znacznik (tracer + name tag), losowe (nieprawdziwe) IP w panelu i komenda /find. Nic nie jest wysyłane na serwer.",
+  "authors": ["niksyy"],
+  "license": "MIT",
+  "environment": "client",
+  "entrypoints": { "client": ["pl.bartek.BartekFX"] },
+  "depends": { "minecraft": "1.21.4", "fabricloader": ">=0.16.0", "java": ">=21", "fabric-api": "*" }
+}

@@ -2,7 +2,10 @@
   "schemaVersion": 1,
   "id": "bartekfx",
   "version": "${version}",
-  "name": "BartekFX",
+  "name": "BombaMod",
+  "description": "Kosmetyczny panel BombaMod: lista graczy, motywy i lokalny znacznik (tracer + name tag). Nic nie jest wysyłane na serwer.",
+  "authors": ["niksyy"],
+  "license": "MIT",
   "environment": "client",
   "entrypoints": { "client": ["pl.bartek.BartekFX"] },
   "depends": { "minecraft": "1.21.4", "fabricloader": ">=0.16.0", "java": ">=21", "fabric-api": "*" }

@@ -1,9 +1,11 @@
-# Example Mod
+# BombaMod (BartekFX) v1.1.0
 
-## Setup
+Mod kliencki Fabric dla Minecraft 1.21.4. Klawisz **B** otwiera panel:
+Gracze, Atak, Historia, Ustawienia, Motywy, Profil.
 
-For setup instructions, please see the [Fabric Documentation page](https://docs.fabricmc.net/develop/getting-started/creating-a-project#setting-up) related to the IDE that you are using.
+Kliknij gracza -> **Bomba** = lokalny znacznik na 60 s (tracer, ramka, name tag, dystans).
+Wszystko jest rysowane tylko na Twoim ekranie - mod nie wysyła żadnych pakietów ani danych.
 
-## License
+Build: `./gradlew build` albo GitHub Actions (artefakt `BombaMod-jar`).
 
-This template is available under the CC0 license. Feel free to learn from it and incorporate it in your own projects.
+Licencja: MIT.

@@ -2,84 +2,786 @@ package pl.bartek.gui;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.PlayerFaceRenderer;
 import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.multiplayer.PlayerInfo;
+import net.minecraft.client.resources.DefaultPlayerSkin;
 import net.minecraft.network.chat.Component;
+import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import org.lwjgl.glfw.GLFW;
+import pl.bartek.Config;
+import pl.bartek.Marks;
+import pl.bartek.Theme;
 
+import java.awt.Color;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
+import java.util.UUID;
 
 /**
- * Czysto kosmetyczny panel-zart. Nic tu nie wysyla zadnych danych
- * ani pakietow - to tylko lokalna animacja paska i tekstu na Twoim ekranie.
+ * Panel BombaMod. Czysto kosmetyczny - "bomba" to tylko lokalny znacznik
+ * (tracer + name tag) rysowany na Twoim ekranie. Nic nie jest wysylane na serwer.
  */
 public class BombaScreen extends Screen {
-    private EditBox search;
-    private String target = null;
-    private long attackStart = -1;
-    private static final long DURATION_MS = 6000;
-    private String tab = "atak";
+    // uklad (wspolrzedne lokalne panelu)
+    private static final int W = 470, H = 300, SB = 92;
+    private static final int CL = 101, CR = 458;
+    private static final int LIST_TOP = 34, LIST_BOTTOM = H - 8, ROW_H = 24, ROW_GAP = 3;
+    private static final int HUE_W = 211, OPA_W = 160;
+
+    private static final int[] SWATCHES = {
+            0xE8203B, 0xFF8F1F, 0xFFD740, 0x6DF0A8, 0x22F0B0,
+            0x3EC8FF, 0x4A80F0, 0xA878FF, 0xF03A8C, 0xFFFFFF
+    };
+
+    private enum Tab {
+        GRACZE("Gracze", new String[]{"..XXX..", "..XXX..", "..XXX..", ".......", ".XXXXX.", "XXXXXXX", "......."}),
+        ATAK("Atak", new String[]{"X.....X", ".X...X.", "..X.X..", "...X...", "..X.X..", ".X...X.", "X.....X"}),
+        HISTORIA("Historia", new String[]{".XXXXX.", "X..X..X", "X..X..X", "X..XXXX", "X.....X", "X.....X", ".XXXXX."}),
+        USTAWIENIA("Ustawienia", new String[]{"...X...", ".X.X.X.", "..XXX..", "XXX.XXX", "..XXX..", ".X.X.X.", "...X..."}),
+        MOTYWY("Motywy", new String[]{"..XXX..", ".X...X.", "X..X..X", "X.XXX.X", "X..X..X", ".X...X.", "..XXX.."}),
+        PROFIL("Profil", new String[]{"..XXX..", ".X...X.", ".X...X.", "..XXX..", ".XXXXX.", "X.....X", "X.....X"});
+
+        final String label;
+        final String[] icon;
+
+        Tab(String label, String[] icon) { this.label = label; this.icon = icon; }
+    }
+
+    private record Entry(UUID id, String name, long seen) {}
+
+    private Tab tab = Tab.GRACZE;
+    private String search = "";
+    private float scroll = 0f;
+    private UUID popupId;
+    private String popupName;
+    private boolean licenseFull = false;
+    private int drag = 0; // 1 = suwak odcienia, 2 = suwak przezroczystosci
+
+    private float ui = 1f, ox, oy;
+    private double mx, my;
 
     public BombaScreen() { super(Component.literal("BombaMod")); }
 
     @Override
-    protected void init() {
-        int px = width / 2 - 220, py = height / 2 - 140;
-        search = new EditBox(font, px + 150, py + 10, 220, 20, Component.literal("Szukaj gracza..."));
-        addRenderableWidget(search);
+    public boolean isPauseScreen() { return false; }
 
-        addRenderableWidget(Button.builder(Component.literal("Gracze"), b -> tab = "gracze")
-                .bounds(px, py + 50, 140, 20).build());
-        addRenderableWidget(Button.builder(Component.literal("Atak"), b -> tab = "atak")
-                .bounds(px, py + 75, 140, 20).build());
-        addRenderableWidget(Button.builder(Component.literal("Historia"), b -> tab = "historia")
-                .bounds(px, py + 100, 140, 20).build());
-
-        addRenderableWidget(Button.builder(Component.literal("§bATAK (zart)"), b -> {
-            target = search.getValue().isBlank() ? "Nieznany_Gracz" : search.getValue();
-            attackStart = System.currentTimeMillis();
-        }).bounds(px + 150, py + 250, 150, 20).build());
-
-        addRenderableWidget(Button.builder(Component.literal("Anuluj"), b -> {
-            attackStart = -1; target = null;
-        }).bounds(px + 310, py + 250, 60, 20).build());
+    @Override
+    public void renderBackground(GuiGraphics g, int mouseX, int mouseY, float delta) {
+        // bez rozmycia - gra ma byc widoczna przez przezroczysty panel
     }
 
     @Override
-    public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
-        this.renderBackground(g, mouseX, mouseY, delta);
-        int px = width / 2 - 220, py = height / 2 - 140;
-        int w = 440, h = 300;
+    public void removed() {
+        Config.save();
+        super.removed();
+    }
 
-        g.fill(px, py, px + w, py + h, 0xE0121222);
-        g.renderOutline(px, py, w, h, 0xFF00E6C8);
-        g.fill(px, py, px + 150, py + h, 0xE01A1A2E);
-        g.drawString(font, "§bBOMBAMOD", px + 12, py + 12, 0xFFFFFFFF, false);
+    // ------------------------------------------------------------------ pomocnicze
 
-        super.render(g, mouseX, mouseY, delta);
+    private boolean in(double x, double y, double w, double h) {
+        return mx >= x && mx < x + w && my >= y && my < y + h;
+    }
 
-        g.drawString(font, "§e" + tab.toUpperCase(), px + 160, py + 40, 0xFFFFFFFF, false);
+    private void txt(GuiGraphics g, String s, float x, float y, int color, float sc) {
+        Draw.text(g, font, s, x, y, color, sc);
+    }
 
-        if (target != null && attackStart > 0) {
-            long elapsed = System.currentTimeMillis() - attackStart;
-            float prog = Math.min(1f, elapsed / (float) DURATION_MS);
-            int barX = px + 160, barY = py + 140, barW = 260, barH = 16;
-            g.drawString(font, "§aBomba", barX, barY - 24, 0xFFFFFFFF, false);
-            g.drawString(font, "§7cel: " + target, barX, barY - 12, 0xFFFFFFFF, false);
-            g.fill(barX, barY, barX + barW, barY + barH, 0xFF222233);
-            g.fill(barX, barY, barX + (int) (barW * prog), barY + barH, 0xFF17D9B4);
+    private void sciss(GuiGraphics g, int x, int y, int w, int h) {
+        g.enableScissor(Math.round(ox + x * ui), Math.round(oy + y * ui),
+                Math.round(ox + (x + w) * ui), Math.round(oy + (y + h) * ui));
+    }
 
-            if (prog >= 1f) {
-                g.drawString(font, "§c§lTo tylko zart - nic nie zostalo wyslane :)",
-                        barX, barY + 30, 0xFFFFFFFF, false);
-            }
+    private int radius() { return Config.rounded ? 8 : 0; }
+
+    private void head(GuiGraphics g, UUID id, int x, int y, int size) {
+        ClientPacketListener conn = Minecraft.getInstance().getConnection();
+        PlayerInfo info = conn == null ? null : conn.getPlayerInfo(id);
+        if (info != null) PlayerFaceRenderer.draw(g, info.getSkin(), x, y, size);
+        else PlayerFaceRenderer.draw(g, DefaultPlayerSkin.get(id), x, y, size);
+    }
+
+    private void button(GuiGraphics g, int x, int y, int w, int h, String label, boolean primary) {
+        int acc = Config.accent();
+        boolean hov = in(x, y, w, h);
+        int r = Config.rounded ? 4 : 0;
+        if (primary) {
+            Draw.rrectV(g, x, y, w, h, r,
+                    Draw.argb(Draw.mix(acc, 0xFFFFFF, hov ? 0.18f : 0.05f), 0.95f),
+                    Draw.argb(Draw.mix(acc, 0x000000, hov ? 0.25f : 0.38f), 0.95f));
+            Draw.rrectOutline(g, x, y, w, h, r, Draw.argb(Draw.mix(acc, 0xFFFFFF, 0.35f), 0.9f));
+            Draw.centered(g, font, label, x + w / 2f, y + (h - 8) / 2f + 0.5f, 0xFFFFFFFF, 1f);
         } else {
-            g.drawString(font, "§7Wpisz nick i kliknij ATAK zeby zobaczyc zart.",
-                    px + 160, py + 140, 0xFFAAAAAA, false);
+            Draw.rrect(g, x, y, w, h, r, Draw.argb(0xFFFFFF, hov ? 0.14f : 0.07f));
+            Draw.rrectOutline(g, x, y, w, h, r, Draw.argb(0xFFFFFF, 0.16f));
+            Draw.centered(g, font, label, x + w / 2f, y + (h - 8) / 2f + 0.5f, 0xFFC8D0D8, 0.9f);
         }
     }
 
+    private void toggle(GuiGraphics g, int x, int y, boolean on) {
+        int acc = Config.accent();
+        int w = 20, h = 10;
+        Draw.rrect(g, x, y, w, h, 5, on ? Draw.argb(acc, 0.95f) : Draw.argb(0xFFFFFF, 0.18f));
+        int kx = on ? x + w - 9 : x + 1;
+        Draw.rrect(g, kx, y + 1, 8, 8, 4, on ? 0xFFFFFFFF : 0xFFB8C0C8);
+    }
+
+    private static String ageText(long since) {
+        return Marks.fmtAge(System.currentTimeMillis() - since);
+    }
+
+    // ------------------------------------------------------------------ render
+
     @Override
-    public boolean isPauseScreen() { return false; }
+    public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
+        ui = Math.min(1f, Math.min((width - 8) / (float) W, (height - 8) / (float) H));
+        ox = (width - W * ui) / 2f;
+        oy = (height - H * ui) / 2f;
+        mx = (mouseX - ox) / ui;
+        my = (mouseY - oy) / ui;
+
+        g.pose().pushPose();
+        g.pose().translate(ox, oy, 0f);
+        g.pose().scale(ui, ui, 1f);
+        if (popupId != null) drawPopup(g);
+        else drawPanel(g);
+        g.pose().popPose();
+    }
+
+    private void drawPanel(GuiGraphics g) {
+        Theme th = Config.theme;
+        int acc = Config.accent();
+        float op = Config.opacity;
+        int r = radius();
+
+        Draw.rrectV(g, 0, 0, W, H, r,
+                Draw.argb(Draw.mix(th.base, acc, 0.12f), op),
+                Draw.argb(th.base, op));
+        Draw.rrectOutline(g, 0, 0, W, H, r, Draw.argb(acc, 0.6f));
+
+        // pasek boczny
+        int sbr = Config.rounded ? 6 : 0;
+        Draw.rrect(g, 4, 4, SB - 4, H - 8, sbr, Draw.argb(Draw.mix(th.base, 0x000000, 0.4f), Math.min(1f, op * 0.9f)));
+        Draw.rrectOutline(g, 4, 4, SB - 4, H - 8, sbr, Draw.argb(acc, 0.22f));
+
+        // logo
+        Draw.rrect(g, 10, 11, 14, 14, Config.rounded ? 4 : 0, Draw.argb(acc, 1f));
+        Draw.centered(g, font, "§lB", 17, 14.5f, 0xFF0B1418, 1f);
+        txt(g, "§lBOMBAMOD", 29, 11, 0xFFFFFFFF, 0.9f);
+        txt(g, "v1.1.0", 29, 21, 0xFF7C8C94, 0.7f);
+
+        // nawigacja
+        Tab[] tabs = Tab.values();
+        for (int i = 0; i < tabs.length; i++) {
+            int ny = 41 + i * 22;
+            boolean sel = tabs[i] == tab;
+            boolean hov = in(6, ny, 80, 20);
+            if (sel) {
+                Draw.rrect(g, 6, ny, 80, 20, Config.rounded ? 5 : 0, Draw.argb(acc, 0.22f));
+                Draw.rrectOutline(g, 6, ny, 80, 20, Config.rounded ? 5 : 0, Draw.argb(acc, 0.85f));
+            } else if (hov) {
+                Draw.rrect(g, 6, ny, 80, 20, Config.rounded ? 5 : 0, Draw.argb(0xFFFFFF, 0.06f));
+            }
+            drawIcon(g, tabs[i].icon, 12, ny + 6, sel ? (0xFF000000 | acc) : 0xFF7C8C94);
+            txt(g, tabs[i].label, 24, ny + 6, sel ? 0xFFFFFFFF : 0xFFAAB4BA, 0.9f);
+        }
+
+        txt(g, "by niksyy", 10, H - 24, 0xFFB4C0C6, 0.8f);
+        txt(g, "Licencja MIT", 10, H - 15, 0xFF6C7A82, 0.65f);
+
+        // naglowek tresci
+        txt(g, tab.label, CL, 10, 0xFFFFFFFF, 1f);
+        g.fill(CL, 22, CL + 16, 23, 0xFF000000 | acc);
+        drawSearch(g);
+
+        switch (tab) {
+            case GRACZE -> drawPlayers(g);
+            case ATAK -> drawAttacks(g);
+            case HISTORIA -> drawHistory(g);
+            case USTAWIENIA -> drawSettings(g);
+            case MOTYWY -> drawThemes(g);
+            case PROFIL -> drawProfile(g);
+        }
+    }
+
+    private void drawIcon(GuiGraphics g, String[] icon, int x, int y, int color) {
+        for (int row = 0; row < icon.length; row++) {
+            for (int col = 0; col < icon[row].length(); col++) {
+                if (icon[row].charAt(col) == 'X') g.fill(x + col, y + row, x + col + 1, y + row + 1, color);
+            }
+        }
+    }
+
+    private void drawSearch(GuiGraphics g) {
+        int x = 339, y = 8, w = 119, h = 14;
+        Draw.rrect(g, x, y, w, h, 7, Draw.argb(0xFFFFFF, 0.08f));
+        Draw.rrectOutline(g, x, y, w, h, 7, Draw.argb(0xFFFFFF, 0.16f));
+        if (search.isEmpty()) {
+            txt(g, "Wyszukaj gracza...", x + 6, y + 3.5f, 0xFF7C8C94, 0.85f);
+        } else {
+            boolean blink = (System.currentTimeMillis() / 500) % 2 == 0;
+            txt(g, search + (blink ? "|" : ""), x + 6, y + 3.5f, 0xFFFFFFFF, 0.85f);
+        }
+    }
+
+    private void sectionLabel(GuiGraphics g, String label, int y) {
+        int acc = Config.accent();
+        txt(g, label, CL, y, 0xFF000000 | acc, 0.7f);
+        int lx = CL + Math.round(Draw.width(font, label, 0.7f)) + 5;
+        g.fill(lx, y + 3, CR, y + 4, Draw.argb(acc, 0.28f));
+    }
+
+    // ------------------------------------------------------------------ gracze
+
+    private List<Entry> entries() {
+        Minecraft mc = Minecraft.getInstance();
+        List<Entry> out = new ArrayList<>();
+        ClientPacketListener conn = mc.getConnection();
+        if (conn == null) return out;
+        UUID self = mc.player == null ? null : mc.player.getUUID();
+        String q = search.toLowerCase(Locale.ROOT);
+        for (PlayerInfo info : conn.getOnlinePlayers()) {
+            UUID id = info.getProfile().getId();
+            if (id.equals(self)) continue;
+            String name = info.getProfile().getName();
+            if (!q.isEmpty() && !name.toLowerCase(Locale.ROOT).contains(q)) continue;
+            out.add(new Entry(id, name, Marks.FIRST_SEEN.getOrDefault(id, System.currentTimeMillis())));
+        }
+        out.sort(Comparator.comparingLong(Entry::seen).reversed());
+        return out;
+    }
+
+    private float maxScroll(int rows, int rowPitch) {
+        return Math.max(0, rows * rowPitch - (LIST_BOTTOM - LIST_TOP));
+    }
+
+    private void scrollbar(GuiGraphics g, int rows, int rowPitch) {
+        float max = maxScroll(rows, rowPitch);
+        if (max <= 0) return;
+        int trackH = LIST_BOTTOM - LIST_TOP;
+        int thumbH = Math.max(14, Math.round(trackH * trackH / (float) (rows * rowPitch)));
+        int ty = LIST_TOP + Math.round((trackH - thumbH) * (scroll / max));
+        g.fill(CR - 2, LIST_TOP, CR, LIST_BOTTOM, Draw.argb(0xFFFFFF, 0.08f));
+        g.fill(CR - 2, ty, CR, ty + thumbH, 0xFF000000 | Config.accent());
+    }
+
+    private void drawPlayers(GuiGraphics g) {
+        Minecraft mc = Minecraft.getInstance();
+        int acc = Config.accent();
+        List<Entry> list = entries();
+        int pitch = ROW_H + ROW_GAP;
+        scroll = Math.max(0, Math.min(scroll, maxScroll(list.size(), pitch)));
+
+        if (list.isEmpty()) {
+            Draw.centered(g, font, search.isEmpty() ? "Brak graczy" : "Nie znaleziono gracza",
+                    (CL + CR) / 2f, 140, 0xFF7C8C94, 0.9f);
+            return;
+        }
+
+        sciss(g, CL, LIST_TOP, CR - CL, LIST_BOTTOM - LIST_TOP);
+        for (int i = 0; i < list.size(); i++) {
+            int y = LIST_TOP + i * pitch - Math.round(scroll);
+            if (y + ROW_H < LIST_TOP || y > LIST_BOTTOM) continue;
+            Entry e = list.get(i);
+            int rw = CR - CL - 6;
+            boolean hov = in(CL, y, rw, ROW_H) && my >= LIST_TOP && my < LIST_BOTTOM;
+            int rr = Config.rounded ? 4 : 0;
+            Draw.rrect(g, CL, y, rw, ROW_H, rr, Draw.argb(0xFFFFFF, hov ? 0.12f : 0.07f));
+            Draw.rrectOutline(g, CL, y, rw, ROW_H, rr, hov ? Draw.argb(acc, 0.8f) : Draw.argb(0xFFFFFF, 0.1f));
+
+            head(g, e.id(), CL + 5, y + 4, 16);
+
+            txt(g, e.name(), CL + 26, y + 4, 0xFFFFFFFF, 0.85f);
+            String age = ageText(e.seen());
+            int nx = CL + 26 + Math.round(Draw.width(font, e.name(), 0.85f)) + 5;
+            int cw = Math.round(Draw.width(font, age, 0.7f)) + 6;
+            Draw.rrect(g, nx, y + 3, cw, 9, Config.rounded ? 3 : 0, Draw.argb(acc, 0.25f));
+            txt(g, age, nx + 3, y + 4.5f, 0xFF000000 | Draw.mix(acc, 0xFFFFFF, 0.25f), 0.7f);
+
+            // ekwipunek (maly podglad)
+            Player pl = mc.level == null ? null : mc.level.getPlayerByUUID(e.id());
+            EquipmentSlot[] slots = {EquipmentSlot.HEAD, EquipmentSlot.CHEST, EquipmentSlot.LEGS, EquipmentSlot.FEET};
+            for (int s = 0; s < 5; s++) {
+                int ix = CL + 26 + s * 10;
+                int iy = y + 14;
+                ItemStack st = ItemStack.EMPTY;
+                if (pl != null) st = s < 4 ? pl.getItemBySlot(slots[s]) : pl.getMainHandItem();
+                if (st.isEmpty()) {
+                    Draw.rrect(g, ix, iy, 8, 8, 2, Draw.argb(0xFFFFFF, 0.07f));
+                } else {
+                    g.pose().pushPose();
+                    g.pose().translate(ix, iy, 0f);
+                    g.pose().scale(0.5f, 0.5f, 1f);
+                    g.renderItem(st, 0, 0);
+                    g.pose().popPose();
+                }
+            }
+        }
+        g.disableScissor();
+        scrollbar(g, list.size(), pitch);
+    }
+
+    // ------------------------------------------------------------------ atak / historia
+
+    private void drawAttacks(GuiGraphics g) {
+        int acc = Config.accent();
+        List<Marks.Mark> list = new ArrayList<>(Marks.ACTIVE);
+        if (list.isEmpty()) {
+            Draw.centered(g, font, "Brak aktywnych ataków", (CL + CR) / 2f, 140, 0xFF7C8C94, 0.9f);
+            return;
+        }
+        int pitch = ROW_H + ROW_GAP;
+        scroll = Math.max(0, Math.min(scroll, maxScroll(list.size(), pitch)));
+        long now = System.currentTimeMillis();
+        sciss(g, CL, LIST_TOP, CR - CL, LIST_BOTTOM - LIST_TOP);
+        for (int i = 0; i < list.size(); i++) {
+            int y = LIST_TOP + i * pitch - Math.round(scroll);
+            if (y + ROW_H < LIST_TOP || y > LIST_BOTTOM) continue;
+            Marks.Mark m = list.get(i);
+            int rw = CR - CL - 6;
+            int rr = Config.rounded ? 4 : 0;
+            Draw.rrect(g, CL, y, rw, ROW_H, rr, Draw.argb(0xFFFFFF, 0.07f));
+            Draw.rrectOutline(g, CL, y, rw, ROW_H, rr, Draw.argb(acc, 0.45f));
+            head(g, m.id(), CL + 5, y + 4, 16);
+            txt(g, m.name(), CL + 26, y + 4, 0xFFFFFFFF, 0.85f);
+            long left = m.end() - now;
+            txt(g, "Bomba \u2022 " + Marks.fmtClock(left), CL + 26, y + 14, 0xFF000000 | acc, 0.75f);
+            float prog = 1f - Math.max(0f, Math.min(1f, left / (float) Marks.DURATION_MS));
+            int barX = CL + 110, barW = rw - 110 - 62;
+            Draw.rrect(g, barX, y + 10, barW, 4, 2, Draw.argb(0xFFFFFF, 0.12f));
+            Draw.rrect(g, barX, y + 10, Math.max(2, Math.round(barW * prog)), 4, 2, 0xFF000000 | acc);
+            button(g, CL + rw - 54, y + 6, 48, 12, "Anuluj", false);
+        }
+        g.disableScissor();
+        scrollbar(g, list.size(), pitch);
+    }
+
+    private void drawHistory(GuiGraphics g) {
+        List<Marks.Mark> list = new ArrayList<>(Marks.HISTORY);
+        if (list.isEmpty()) {
+            Draw.centered(g, font, "Brak historii", (CL + CR) / 2f, 140, 0xFF7C8C94, 0.9f);
+            return;
+        }
+        int pitch = ROW_H + ROW_GAP;
+        scroll = Math.max(0, Math.min(scroll, maxScroll(list.size(), pitch)));
+        sciss(g, CL, LIST_TOP, CR - CL, LIST_BOTTOM - LIST_TOP);
+        for (int i = 0; i < list.size(); i++) {
+            int y = LIST_TOP + i * pitch - Math.round(scroll);
+            if (y + ROW_H < LIST_TOP || y > LIST_BOTTOM) continue;
+            Marks.Mark m = list.get(i);
+            int rw = CR - CL - 6;
+            int rr = Config.rounded ? 4 : 0;
+            Draw.rrect(g, CL, y, rw, ROW_H, rr, Draw.argb(0xFFFFFF, 0.06f));
+            Draw.rrectOutline(g, CL, y, rw, ROW_H, rr, Draw.argb(0xFFFFFF, 0.1f));
+            head(g, m.id(), CL + 5, y + 4, 16);
+            txt(g, m.name(), CL + 26, y + 4, 0xFFFFFFFF, 0.85f);
+            txt(g, "Bomba \u2022 " + Marks.fmtAge(System.currentTimeMillis() - m.start()) + " temu",
+                    CL + 26, y + 14, 0xFF8C9AA2, 0.75f);
+        }
+        g.disableScissor();
+        scrollbar(g, list.size(), pitch);
+    }
+
+    // ------------------------------------------------------------------ ustawienia
+
+    private void settingRow(GuiGraphics g, int i, String title, String sub, boolean on) {
+        int y = 133 + i * 21;
+        boolean hov = in(CL, y, CR - CL, 18);
+        int rr = Config.rounded ? 3 : 0;
+        Draw.rrect(g, CL, y, CR - CL, 18, rr, Draw.argb(0xFFFFFF, hov ? 0.11f : 0.07f));
+        Draw.rrectOutline(g, CL, y, CR - CL, 18, rr, Draw.argb(0xFFFFFF, 0.08f));
+        txt(g, title, CL + 6, y + 3, 0xFFFFFFFF, 0.9f);
+        txt(g, sub, CL + 6, y + 11.5f, 0xFF7C8C94, 0.6f);
+        toggle(g, CR - 28, y + 4, on);
+    }
+
+    private void drawSettings(GuiGraphics g) {
+        int acc = Config.accent();
+        sectionLabel(g, "TRACERY", 36);
+        txt(g, "Kolor tracera", CL, 47, 0xFFC8D0D8, 0.8f);
+
+        for (int i = 0; i < 11; i++) {
+            int x = CL + i * 19, y = 59;
+            boolean sel;
+            int col;
+            if (i < 10) {
+                col = SWATCHES[i];
+                sel = !Config.tracerFollowTheme && col == Config.tracerColor;
+            } else {
+                col = acc;
+                sel = Config.tracerFollowTheme;
+            }
+            int rr = Config.rounded ? 3 : 0;
+            Draw.rrect(g, x, y, 15, 15, rr, 0xFF000000 | col);
+            if (i == 10) Draw.centered(g, font, "T", x + 7.5f, y + 4, 0xFF0B1418, 0.8f);
+            if (sel) Draw.rrectOutline(g, x - 1, y - 1, 17, 17, rr, 0xFFFFFFFF);
+            else if (in(x, y, 15, 15)) Draw.rrectOutline(g, x - 1, y - 1, 17, 17, rr, Draw.argb(0xFFFFFF, 0.5f));
+        }
+
+        txt(g, "Odcień", CL, 82, 0xFFC8D0D8, 0.8f);
+        for (int i = 0; i < HUE_W; i++) {
+            int c = Color.HSBtoRGB(i / (float) HUE_W, 1f, 1f);
+            g.fill(CL + i, 94, CL + i + 1, 100, c | 0xFF000000);
+        }
+        int cur = Config.tracerRgb();
+        float[] hsb = Color.RGBtoHSB((cur >> 16) & 255, (cur >> 8) & 255, cur & 255, null);
+        int kx = CL + Math.round(hsb[0] * (HUE_W - 1));
+        Draw.rrect(g, kx - 4, 93, 8, 8, 4, 0xFFFFFFFF);
+        Draw.rrect(g, kx - 2, 95, 4, 4, 2, 0xFF000000 | cur);
+
+        Draw.rrect(g, 323, 87, 20, 18, Config.rounded ? 4 : 0, 0xFF000000 | cur);
+        String hex = String.format("#%06X", cur);
+        txt(g, hex, 349, 92, 0xFFFFFFFF, 0.85f);
+        g.fill(349, 102, 349 + Math.round(Draw.width(font, hex, 0.85f)), 103, 0xFF000000 | cur);
+
+        sectionLabel(g, "WYŚWIETLANIE", 120);
+        settingRow(g, 0, "Name tag nad głową", "Nick, atak + czas i zdrowie nad głową celu", Config.nameTag);
+        settingRow(g, 1, "Ramka wokół gracza", "Narożniki dookoła modelu gracza", Config.box);
+        settingRow(g, 2, "Dystans przy znaczniku", "Odległość w metrach na końcu linii", Config.distance);
+    }
+
+    // ------------------------------------------------------------------ motywy
+
+    private void drawThemes(GuiGraphics g) {
+        int acc = Config.accent();
+        txt(g, "Motywy (akcent + kolor tła panelu)", CL, 34, 0xFF8C9AA2, 0.75f);
+        Theme[] themes = Theme.values();
+        for (int i = 0; i < themes.length; i++) {
+            Theme t = themes[i];
+            int x = CL + (i % 3) * 121, y = 44 + (i / 3) * 32;
+            boolean sel = t == Config.theme;
+            boolean hov = in(x, y, 115, 26);
+            int rr = Config.rounded ? 4 : 0;
+            Draw.rrect(g, x, y, 115, 26, rr, Draw.argb(Draw.mix(t.base, 0x000000, 0.2f), 0.85f));
+            Draw.rrectOutline(g, x, y, 115, 26, rr,
+                    sel ? (0xFF000000 | t.accent) : Draw.argb(hov ? t.accent : 0xFFFFFF, hov ? 0.7f : 0.14f));
+            Draw.rrect(g, x + 6, y + 7, 12, 12, Config.rounded ? 3 : 0, 0xFF000000 | t.accent);
+            txt(g, t.label, x + 24, y + 6, 0xFFFFFFFF, 0.85f);
+            txt(g, sel ? "Aktywny" : "Kliknij, aby wybrać", x + 24, y + 16,
+                    sel ? (0xFF000000 | t.accent) : 0xFF7C8C94, 0.6f);
+        }
+
+        int pct = Math.round(Config.opacity * 100);
+        txt(g, "Przezroczystość panelu: " + pct + "%", CL, 146, 0xFFC8D0D8, 0.8f);
+        float t = (Config.opacity - 0.3f) / 0.7f;
+        Draw.rrect(g, CL, 158, OPA_W, 4, 2, Draw.argb(0xFFFFFF, 0.14f));
+        Draw.rrect(g, CL, 158, Math.max(2, Math.round(OPA_W * t)), 4, 2, 0xFF000000 | acc);
+        int kx = CL + Math.round(OPA_W * t);
+        Draw.rrect(g, kx - 4, 156, 8, 8, 4, 0xFFFFFFFF);
+
+        txt(g, "Zaokrąglone rogi", CL, 176, 0xFFC8D0D8, 0.85f);
+        toggle(g, CL + 100, 174, Config.rounded);
+    }
+
+    // ------------------------------------------------------------------ profil
+
+    private static final String MIT_TEXT =
+            "Permission is hereby granted, free of charge, to any person obtaining a copy of this software and "
+            + "associated documentation files (the \"Software\"), to deal in the Software without restriction, including "
+            + "without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell "
+            + "copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the "
+            + "following conditions: The above copyright notice and this permission notice shall be included in all copies "
+            + "or substantial portions of the Software. THE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, "
+            + "EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A "
+            + "PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR "
+            + "ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, "
+            + "OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.";
+
+    private void chip(GuiGraphics g, int x, int y, String label, boolean filled) {
+        int acc = Config.accent();
+        int w = chipWidth(label);
+        int rr = Config.rounded ? 3 : 0;
+        if (filled) {
+            Draw.rrect(g, x, y, w, 9, rr, 0xFF000000 | acc);
+            txt(g, label, x + 4, y + 2.2f, 0xFF0B1418, 0.65f);
+        } else {
+            Draw.rrect(g, x, y, w, 9, rr, Draw.argb(acc, 0.18f));
+            Draw.rrectOutline(g, x, y, w, 9, rr, Draw.argb(acc, 0.7f));
+            txt(g, label, x + 4, y + 2.2f, 0xFF000000 | Draw.mix(acc, 0xFFFFFF, 0.3f), 0.65f);
+        }
+    }
+
+    private int chipWidth(String label) { return Math.round(Draw.width(font, label, 0.65f)) + 8; }
+
+    private void drawProfile(GuiGraphics g) {
+        Minecraft mc = Minecraft.getInstance();
+        int acc = Config.accent();
+        int rr = Config.rounded ? 5 : 0;
+
+        // karta gracza
+        int cy = 34, ch = 66;
+        Draw.rrectV(g, CL, cy, CR - CL, ch, rr, Draw.argb(acc, 0.28f), Draw.argb(acc, 0.08f));
+        Draw.rrectOutline(g, CL, cy, CR - CL, ch, rr, Draw.argb(acc, 0.6f));
+        Draw.rrect(g, CL + 8, cy + 8, 34, 34, Config.rounded ? 4 : 0, Draw.argb(0x000000, 0.5f));
+        Draw.rrectOutline(g, CL + 8, cy + 8, 34, 34, Config.rounded ? 4 : 0, Draw.argb(acc, 0.8f));
+        if (mc.player != null) PlayerFaceRenderer.draw(g, mc.player.getSkin(), CL + 10, cy + 10, 30);
+        Draw.rrect(g, CL + 38, cy + 38, 7, 7, 3, 0xFF0B1418);
+        Draw.rrect(g, CL + 39, cy + 39, 5, 5, 2, 0xFF3DDC6B);
+
+        String nick = mc.getUser().getName();
+        txt(g, nick, CL + 52, cy + 9, 0xFFFFFFFF, 1.6f);
+        int cx = CL + 52;
+        chip(g, cx, cy + 28, "OWNER", true);
+        cx += chipWidth("OWNER") + 4;
+        chip(g, cx, cy + 28, "AUTOR", false);
+        cx += chipWidth("AUTOR") + 4;
+        chip(g, cx, cy + 28, "v1.1.0", false);
+        txt(g, "Twórca i właściciel BombaMod", CL + 52, cy + 41, 0xFFC8D0D8, 0.75f);
+        txt(g, "Minecraft 1.21.4 \u00B7 Fabric", CL + 52, cy + 51, 0xFF6C7A82, 0.65f);
+
+        // statystyki
+        String[] vals = {
+                String.valueOf(Marks.attacksThisSession),
+                String.valueOf(Marks.ACTIVE.size()),
+                Marks.fmtClock(System.currentTimeMillis() - Marks.sessionStart - 999)
+        };
+        String[] labs = {"Ataki w sesji", "Aktywne ataki", "Czas sesji"};
+        for (int i = 0; i < 3; i++) {
+            int x = CL + i * 121, y = 106;
+            Draw.rrect(g, x, y, 115, 26, Config.rounded ? 4 : 0, Draw.argb(0xFFFFFF, 0.06f));
+            Draw.rrectOutline(g, x, y, 115, 26, Config.rounded ? 4 : 0, Draw.argb(acc, 0.4f));
+            txt(g, vals[i], x + 6, y + 4, 0xFF000000 | Draw.mix(acc, 0xFFFFFF, 0.15f), 1.2f);
+            txt(g, labs[i], x + 6, y + 17, 0xFF7C8C94, 0.65f);
+        }
+
+        // licencja
+        int ly = 138, lh = H - 8 - ly;
+        Draw.rrect(g, CL, ly, CR - CL, lh, rr, Draw.argb(0xFFFFFF, 0.05f));
+        Draw.rrectOutline(g, CL, ly, CR - CL, lh, rr, Draw.argb(acc, 0.35f));
+        txt(g, "Licencja", CL + 7, ly + 6, 0xFFFFFFFF, 0.9f);
+        chip(g, CL + 7 + 36, ly + 5, "MIT", true);
+        button(g, CR - 7 - 64, ly + 4, 64, 12, licenseFull ? "Skrót" : "Pełna treść", true);
+
+        if (!licenseFull) {
+            txt(g, "Copyright (c) 2026 niksyy", CL + 7, ly + 22, 0xFFE0E6EA, 0.75f);
+            List<FormattedCharSequence> lines = font.split(Component.literal(
+                    "Wolno swobodnie używać, kopiować, modyfikować i rozpowszechniać ten mod — pod warunkiem "
+                            + "zachowania informacji o prawach autorskich i treści licencji."),
+                    Math.round((CR - CL - 16) / 0.7f));
+            int yy = ly + 32;
+            for (FormattedCharSequence l : lines) {
+                g.pose().pushPose();
+                g.pose().translate(CL + 7, yy, 0f);
+                g.pose().scale(0.7f, 0.7f, 1f);
+                g.drawString(font, l, 0, 0, 0xFF9AA8B0, false);
+                g.pose().popPose();
+                yy += 8;
+            }
+            String[] chips = {"Użytek komercyjny", "Modyfikacja", "Dystrybucja", "Użytek prywatny"};
+            int px = CL + 7, py = ly + 56;
+            for (String c : chips) {
+                txt(g, "\u2022 " + c, px, py, 0xFF000000 | acc, 0.65f);
+                px += Math.round(Draw.width(font, "\u2022 " + c, 0.65f)) + 8;
+            }
+            txt(g, "Oprogramowanie dostarczane bez jakiejkolwiek gwarancji.", CL + 7, py + 12, 0xFF6C7A82, 0.65f);
+        } else {
+            sciss(g, CL + 4, ly + 20, CR - CL - 8, lh - 24);
+            List<FormattedCharSequence> lines = font.split(Component.literal(MIT_TEXT),
+                    Math.round((CR - CL - 20) / 0.6f));
+            int yy = ly + 22;
+            for (FormattedCharSequence l : lines) {
+                g.pose().pushPose();
+                g.pose().translate(CL + 7, yy, 0f);
+                g.pose().scale(0.6f, 0.6f, 1f);
+                g.drawString(font, l, 0, 0, 0xFF9AA8B0, false);
+                g.pose().popPose();
+                yy += 6;
+            }
+            g.disableScissor();
+        }
+    }
+
+    // ------------------------------------------------------------------ popup akcji
+
+    private static final int PX = (W - 170) / 2, PY = (H - 92) / 2;
+
+    private void drawPopup(GuiGraphics g) {
+        Theme th = Config.theme;
+        int acc = Config.accent();
+        int rr = Config.rounded ? 8 : 0;
+        Draw.rrectV(g, PX, PY, 170, 92, rr,
+                Draw.argb(Draw.mix(th.base, acc, 0.14f), 0.94f), Draw.argb(th.base, 0.94f));
+        Draw.rrectOutline(g, PX, PY, 170, 92, rr, Draw.argb(acc, 0.65f));
+
+        Draw.rrect(g, PX + 9, PY + 9, 18, 18, Config.rounded ? 3 : 0, Draw.argb(0x000000, 0.4f));
+        head(g, popupId, PX + 10, PY + 10, 16);
+        txt(g, popupName, PX + 33, PY + 11, 0xFFFFFFFF, 0.95f);
+        txt(g, "Wybierz akcję", PX + 33, PY + 21, 0xFF8C9AA2, 0.7f);
+
+        button(g, PX + 10, PY + 38, 150, 16, "Bomba", true);
+        Draw.centered(g, font, "Atak na " + (Marks.DURATION_MS / 1000) + " s", PX + 85, PY + 58, 0xFF7C8C94, 0.65f);
+        button(g, PX + 58, PY + 72, 54, 12, "Wstecz", false);
+    }
+
+    // ------------------------------------------------------------------ wejscie
+
+    private void applyHue(double lx) {
+        float t = (float) Math.max(0, Math.min(1, (lx - CL) / (HUE_W - 1)));
+        Config.tracerColor = Color.HSBtoRGB(t, 0.75f, 1f) & 0xFFFFFF;
+        Config.tracerFollowTheme = false;
+    }
+
+    private void applyOpacity(double lx) {
+        float t = (float) Math.max(0, Math.min(1, (lx - CL) / OPA_W));
+        Config.opacity = 0.3f + 0.7f * t;
+    }
+
+    @Override
+    public boolean mouseClicked(double mouseX, double mouseY, int btn) {
+        if (btn != 0) return super.mouseClicked(mouseX, mouseY, btn);
+        mx = (mouseX - ox) / ui;
+        my = (mouseY - oy) / ui;
+
+        if (popupId != null) {
+            if (in(PX + 10, PY + 38, 150, 16)) {
+                Marks.mark(popupId, popupName);
+                popupId = null;
+                onClose();
+            } else if (in(PX + 58, PY + 72, 54, 12)) {
+                popupId = null;
+            }
+            return true;
+        }
+
+        Tab[] tabs = Tab.values();
+        for (int i = 0; i < tabs.length; i++) {
+            if (in(6, 41 + i * 22, 80, 20)) {
+                tab = tabs[i];
+                scroll = 0;
+                return true;
+            }
+        }
+
+        switch (tab) {
+            case GRACZE -> {
+                if (my >= LIST_TOP && my < LIST_BOTTOM) {
+                    List<Entry> list = entries();
+                    int pitch = ROW_H + ROW_GAP;
+                    for (int i = 0; i < list.size(); i++) {
+                        int y = LIST_TOP + i * pitch - Math.round(scroll);
+                        if (in(CL, y, CR - CL - 6, ROW_H)) {
+                            popupId = list.get(i).id();
+                            popupName = list.get(i).name();
+                            return true;
+                        }
+                    }
+                }
+            }
+            case ATAK -> {
+                List<Marks.Mark> list = new ArrayList<>(Marks.ACTIVE);
+                int pitch = ROW_H + ROW_GAP;
+                for (int i = 0; i < list.size(); i++) {
+                    int y = LIST_TOP + i * pitch - Math.round(scroll);
+                    int rw = CR - CL - 6;
+                    if (in(CL + rw - 54, y + 6, 48, 12)) {
+                        Marks.cancel(list.get(i).id());
+                        return true;
+                    }
+                }
+            }
+            case USTAWIENIA -> {
+                for (int i = 0; i < 11; i++) {
+                    if (in(CL + i * 19, 59, 15, 15)) {
+                        if (i < 10) {
+                            Config.tracerColor = SWATCHES[i];
+                            Config.tracerFollowTheme = false;
+                        } else {
+                            Config.tracerFollowTheme = true;
+                        }
+                        return true;
+                    }
+                }
+                if (in(CL, 91, HUE_W, 12)) {
+                    drag = 1;
+                    applyHue(mx);
+                    return true;
+                }
+                for (int i = 0; i < 3; i++) {
+                    if (in(CL, 133 + i * 21, CR - CL, 18)) {
+                        if (i == 0) Config.nameTag = !Config.nameTag;
+                        else if (i == 1) Config.box = !Config.box;
+                        else Config.distance = !Config.distance;
+                        return true;
+                    }
+                }
+            }
+            case MOTYWY -> {
+                Theme[] themes = Theme.values();
+                for (int i = 0; i < themes.length; i++) {
+                    if (in(CL + (i % 3) * 121, 44 + (i / 3) * 32, 115, 26)) {
+                        Config.theme = themes[i];
+                        return true;
+                    }
+                }
+                if (in(CL - 4, 152, OPA_W + 8, 16)) {
+                    drag = 2;
+                    applyOpacity(mx);
+                    return true;
+                }
+                if (in(CL, 172, 124, 14)) {
+                    Config.rounded = !Config.rounded;
+                    return true;
+                }
+            }
+            case PROFIL -> {
+                int ly = 138;
+                if (in(CR - 7 - 64, ly + 4, 64, 12)) {
+                    licenseFull = !licenseFull;
+                    return true;
+                }
+            }
+            default -> { }
+        }
+        return true;
+    }
+
+    @Override
+    public boolean mouseDragged(double mouseX, double mouseY, int btn, double dx, double dy) {
+        double lx = (mouseX - ox) / ui;
+        if (drag == 1) { applyHue(lx); return true; }
+        if (drag == 2) { applyOpacity(lx); return true; }
+        return super.mouseDragged(mouseX, mouseY, btn, dx, dy);
+    }
+
+    @Override
+    public boolean mouseReleased(double mouseX, double mouseY, int btn) {
+        drag = 0;
+        return super.mouseReleased(mouseX, mouseY, btn);
+    }
+
+    @Override
+    public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
+        if (popupId == null) scroll = Math.max(0, scroll - (float) scrollY * 18f);
+        return true;
+    }
+
+    @Override
+    public boolean charTyped(char c, int mods) {
+        if (popupId == null && tab == Tab.GRACZE && c >= 32 && c != 127 && search.length() < 20) {
+            search += c;
+            scroll = 0;
+            return true;
+        }
+        return super.charTyped(c, mods);
+    }
+
+    @Override
+    public boolean keyPressed(int key, int scan, int mods) {
+        if (key == GLFW.GLFW_KEY_ESCAPE && popupId != null) {
+            popupId = null;
+            return true;
+        }
+        if (key == GLFW.GLFW_KEY_BACKSPACE && popupId == null && tab == Tab.GRACZE && !search.isEmpty()) {
+            search = search.substring(0, search.length() - 1);
+            scroll = 0;
+            return true;
+        }
+        return super.keyPressed(key, scan, mods);
+    }
 }

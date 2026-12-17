@@ -94,8 +94,8 @@ public class BombaScreen extends Screen {
     }
 
     private void sciss(GuiGraphics g, int x, int y, int w, int h) {
-        g.enableScissor(Math.round(ox + x * ui), Math.round(oy + y * ui),
-                Math.round(ox + (x + w) * ui), Math.round(oy + (y + h) * ui));
+        // enableScissor w 1.21.4 sam uwzglednia aktualna macierz (translate + scale)
+        g.enableScissor(x, y, x + w, y + h);
     }
 
     private int radius() { return Config.rounded ? 8 : 0; }
@@ -250,11 +250,19 @@ public class BombaScreen extends Screen {
             UUID id = info.getProfile().getId();
             if (id.equals(self)) continue;
             String name = info.getProfile().getName();
+            if (!isRealPlayer(id, name)) continue;
             if (!q.isEmpty() && !name.toLowerCase(Locale.ROOT).contains(q)) continue;
             out.add(new Entry(id, name, Marks.FIRST_SEEN.getOrDefault(id, System.currentTimeMillis())));
         }
         out.sort(Comparator.comparingLong(Entry::seen).reversed());
         return out;
+    }
+
+    /** Odsiewa NPC-e i falszywe wpisy tab listy: poprawny nick + UUID v4 (premium) lub v3 (offline). */
+    private static boolean isRealPlayer(UUID id, String name) {
+        if (name == null || !name.matches("[A-Za-z0-9_]{3,16}")) return false;
+        int v = id.version();
+        return v == 4 || v == 3;
     }
 
     private float maxScroll(int rows, int rowPitch) {

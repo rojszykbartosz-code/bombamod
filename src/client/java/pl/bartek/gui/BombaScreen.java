@@ -192,7 +192,7 @@ public class BombaScreen extends Screen {
             txt(g, tabs[i].label, 24, ny + 6, sel ? 0xFFFFFFFF : 0xFFAAB4BA, 0.9f);
         }
 
-        txt(g, "by niksyy", 10, H - 24, 0xFFB4C0C6, 0.8f);
+        txt(g, "by _BartekMcYT", 10, H - 24, 0xFFB4C0C6, 0.8f);
         txt(g, "Licencja MIT", 10, H - 15, 0xFF6C7A82, 0.65f);
 
         // naglowek tresci
@@ -563,11 +563,11 @@ public class BombaScreen extends Screen {
         Draw.rrect(g, CL, ly, CR - CL, lh, rr, Draw.argb(0xFFFFFF, 0.05f));
         Draw.rrectOutline(g, CL, ly, CR - CL, lh, rr, Draw.argb(acc, 0.35f));
         txt(g, "Licencja", CL + 7, ly + 6, 0xFFFFFFFF, 0.9f);
-        chip(g, CL + 7 + 36, ly + 5, "MIT", true);
+        chip(g, CL + 7 + 46, ly + 5, "MIT", true);
         button(g, CR - 7 - 64, ly + 4, 64, 12, licenseFull ? "Skrót" : "Pełna treść", true);
 
         if (!licenseFull) {
-            txt(g, "Copyright (c) 2026 niksyy", CL + 7, ly + 22, 0xFFE0E6EA, 0.75f);
+            txt(g, "Copyright (c) 2026 _BartekMcYT", CL + 7, ly + 22, 0xFFE0E6EA, 0.75f);
             List<FormattedCharSequence> lines = font.split(Component.literal(
                     "Wolno swobodnie używać, kopiować, modyfikować i rozpowszechniać ten mod — pod warunkiem "
                             + "zachowania informacji o prawach autorskich i treści licencji."),
@@ -588,6 +588,10 @@ public class BombaScreen extends Screen {
                 px += Math.round(Draw.width(font, "\u2022 " + c, 0.65f)) + 8;
             }
             txt(g, "Oprogramowanie dostarczane bez jakiejkolwiek gwarancji.", CL + 7, py + 12, 0xFF6C7A82, 0.65f);
+            String lab = "Kontakt (Discord): ";
+            txt(g, lab, CL + 7, py + 30, 0xFF8C9AA2, 0.75f);
+            txt(g, "_bartekmcyt_", CL + 7 + Math.round(Draw.width(font, lab, 0.75f)), py + 30,
+                    0xFF000000 | acc, 0.75f);
         } else {
             sciss(g, CL + 4, ly + 20, CR - CL - 8, lh - 24);
             List<FormattedCharSequence> lines = font.split(Component.literal(MIT_TEXT),

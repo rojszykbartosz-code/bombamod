@@ -1,19 +1,10 @@
 package pl.bartek.gui;
 
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.client.gui.components.PlayerFaceRenderer;
-import net.minecraft.client.gui.screens.Screen;
-import net.minecraft.client.multiplayer.ClientPacketListener;
-import net.minecraft.client.multiplayer.PlayerInfo;
-import net.minecraft.client.resources.DefaultPlayerSkin;
-import net.minecraft.network.chat.Component;
-import net.minecraft.util.FormattedCharSequence;
-import net.minecraft.world.entity.EquipmentSlot;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.item.ItemStack;
 import org.lwjgl.glfw.GLFW;
+import pl.bartek.BombaKeybind;
+import pl.bartek.Compat;
 import pl.bartek.Config;
+import pl.bartek.FakeIp;
 import pl.bartek.Marks;
 import pl.bartek.Theme;
 
@@ -23,6 +14,18 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import net.minecraft.client.resources.DefaultPlayerSkin;
+import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.network.chat.Component;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.util.FormattedCharSequence;
+import net.minecraft.client.multiplayer.ClientPacketListener;
+import net.minecraft.client.multiplayer.PlayerInfo;
+import net.minecraft.client.gui.components.PlayerFaceRenderer;
 
 /**
  * Panel BombaMod. Czysto kosmetyczny - "bomba" to tylko lokalny znacznik
@@ -66,6 +69,33 @@ public class BombaScreen extends Screen {
 
     private float ui = 1f, ox, oy;
     private double mx, my;
+
+    private long openAt = System.currentTimeMillis();
+    private long lastFrame = System.nanoTime();
+    private float uiCur = -1f, animA = 1f;
+    private float scrollT = 0f;
+    private boolean listening = false;
+    private FakeIp.Leak leak;
+    private String toastText = "";
+    private long toastUntil = 0L;
+    private static final int SETTINGS_H = 446;
+
+    private void toast(String s) {
+        toastText = s;
+        toastUntil = System.currentTimeMillis() + 1500L;
+        Compat.ding();
+    }
+
+    private float currentMax() {
+        int pitch = ROW_H + ROW_GAP;
+        return switch (tab) {
+            case GRACZE -> maxScroll(entries().size(), pitch);
+            case ATAK -> maxScroll(Marks.ACTIVE.size(), pitch);
+            case HISTORIA -> maxScroll(Marks.HISTORY.size(), pitch);
+            case USTAWIENIA -> maxScroll(SETTINGS_H, 1);
+            default -> 0f;
+        };
+    }
 
     public BombaScreen() { super(Component.literal("BombaMod")); }
 
@@ -140,7 +170,27 @@ public class BombaScreen extends Screen {
 
     @Override
     public void render(GuiGraphics g, int mouseX, int mouseY, float delta) {
-        ui = Math.min(1f, Math.min((width - 8) / (float) W, (height - 8) / (float) H));
+        long nowN = System.nanoTime();
+        float dt = Math.min(0.1f, (nowN - lastFrame) / 1_000_000_000f);
+        lastFrame = nowN;
+        float k = 1f - (float) Math.exp(-dt * 14f);
+
+        // plynne skalowanie panelu
+        float fit = Math.min((width - 8) / (float) W, (height - 8) / (float) H);
+        float target = Math.max(0.3f, Math.min(fit, Config.panelScale));
+        if (uiCur < 0f || !Config.smoothScale) uiCur = target;
+        else uiCur += (target - uiCur) * k;
+
+        // animacja otwarcia
+        float t = Config.smoothAnim ? Math.min(1f, (System.currentTimeMillis() - openAt) / 200f) : 1f;
+        animA = 1f - (1f - t) * (1f - t) * (1f - t);
+        ui = uiCur * (0.9f + 0.1f * animA);
+
+        // plynne przewijanie
+        scrollT = Math.max(0f, Math.min(scrollT, currentMax()));
+        if (Config.smoothAnim) scroll += (scrollT - scroll) * k; else scroll = scrollT;
+        if (Math.abs(scrollT - scroll) < 0.3f) scroll = scrollT;
+
         ox = (width - W * ui) / 2f;
         oy = (height - H * ui) / 2f;
         mx = (mouseX - ox) / ui;
@@ -155,26 +205,25 @@ public class BombaScreen extends Screen {
     }
 
     private void drawPanel(GuiGraphics g) {
-        Theme th = Config.theme;
-        int acc = Config.accent();
-        float op = Config.opacity;
+                int acc = Config.accent();
+        float op = Config.opacity * animA;
         int r = radius();
 
         Draw.rrectV(g, 0, 0, W, H, r,
-                Draw.argb(Draw.mix(th.base, acc, 0.12f), op),
-                Draw.argb(th.base, op));
+                Draw.argb(Draw.mix(Config.base(), acc, 0.12f), op),
+                Draw.argb(Config.base(), op));
         Draw.rrectOutline(g, 0, 0, W, H, r, Draw.argb(acc, 0.6f));
 
         // pasek boczny
         int sbr = Config.rounded ? 6 : 0;
-        Draw.rrect(g, 4, 4, SB - 4, H - 8, sbr, Draw.argb(Draw.mix(th.base, 0x000000, 0.4f), Math.min(1f, op * 0.9f)));
+        Draw.rrect(g, 4, 4, SB - 4, H - 8, sbr, Draw.argb(Draw.mix(Config.base(), 0x000000, 0.4f), Math.min(1f, op * 0.9f)));
         Draw.rrectOutline(g, 4, 4, SB - 4, H - 8, sbr, Draw.argb(acc, 0.22f));
 
         // logo
         Draw.rrect(g, 10, 11, 14, 14, Config.rounded ? 4 : 0, Draw.argb(acc, 1f));
         Draw.centered(g, font, "§lB", 17, 14.5f, 0xFF0B1418, 1f);
         txt(g, "§lBOMBAMOD", 29, 11, 0xFFFFFFFF, 0.9f);
-        txt(g, "v1.1.0", 29, 21, 0xFF7C8C94, 0.7f);
+        txt(g, "v1.2.0", 29, 21, 0xFF7C8C94, 0.7f);
 
         // nawigacja
         Tab[] tabs = Tab.values();
@@ -398,19 +447,44 @@ public class BombaScreen extends Screen {
 
     // ------------------------------------------------------------------ ustawienia
 
-    private void settingRow(GuiGraphics g, int i, String title, String sub, boolean on) {
-        int y = 133 + i * 21;
+    private void rowY(GuiGraphics g, int y, String title, String sub, boolean on) {
         boolean hov = in(CL, y, CR - CL, 18);
         int rr = Config.rounded ? 3 : 0;
         Draw.rrect(g, CL, y, CR - CL, 18, rr, Draw.argb(0xFFFFFF, hov ? 0.11f : 0.07f));
         Draw.rrectOutline(g, CL, y, CR - CL, 18, rr, Draw.argb(0xFFFFFF, 0.08f));
         txt(g, title, CL + 6, y + 3, 0xFFFFFFFF, 0.9f);
         txt(g, sub, CL + 6, y + 11.5f, 0xFF7C8C94, 0.6f);
-        toggle(g, CR - 28, y + 4, on);
+        toggle(g, CR - 28 - 6, y + 4, on);
+    }
+
+    private void sliderRow(GuiGraphics g, int y, String label, float t) {
+        int acc = Config.accent();
+        txt(g, label, CL, y, 0xFFC8D0D8, 0.8f);
+        Draw.rrect(g, CL, y + 11, OPA_W, 4, 2, Draw.argb(0xFFFFFF, 0.14f));
+        Draw.rrect(g, CL, y + 11, Math.max(2, Math.round(OPA_W * t)), 4, 2, 0xFF000000 | acc);
+        int kx = CL + Math.round(OPA_W * t);
+        Draw.rrect(g, kx - 4, y + 9, 8, 8, 4, 0xFFFFFFFF);
+    }
+
+    private void hueBar(GuiGraphics g, int y, int cur) {
+        for (int i = 0; i < HUE_W; i++) {
+            int c = Color.HSBtoRGB(i / (float) HUE_W, 1f, 1f);
+            g.fill(CL + i, y + 1, CL + i + 1, y + 7, c | 0xFF000000);
+        }
+        float[] hsb = Color.RGBtoHSB((cur >> 16) & 255, (cur >> 8) & 255, cur & 255, null);
+        int kx = CL + Math.round(hsb[0] * (HUE_W - 1));
+        Draw.rrect(g, kx - 4, y, 8, 8, 4, 0xFFFFFFFF);
+        Draw.rrect(g, kx - 2, y + 2, 4, 4, 2, 0xFF000000 | cur);
     }
 
     private void drawSettings(GuiGraphics g) {
         int acc = Config.accent();
+        sciss(g, CL - 2, LIST_TOP, CR - CL + 2, LIST_BOTTOM - LIST_TOP);
+        g.pose().pushPose();
+        g.pose().translate(0f, -scroll, 0f);
+        double saveMy = my;
+        my = my + scroll;
+
         sectionLabel(g, "TRACERY", 36);
         txt(g, "Kolor tracera", CL, 47, 0xFFC8D0D8, 0.8f);
 
@@ -433,15 +507,8 @@ public class BombaScreen extends Screen {
         }
 
         txt(g, "Odcień", CL, 82, 0xFFC8D0D8, 0.8f);
-        for (int i = 0; i < HUE_W; i++) {
-            int c = Color.HSBtoRGB(i / (float) HUE_W, 1f, 1f);
-            g.fill(CL + i, 94, CL + i + 1, 100, c | 0xFF000000);
-        }
         int cur = Config.tracerRgb();
-        float[] hsb = Color.RGBtoHSB((cur >> 16) & 255, (cur >> 8) & 255, cur & 255, null);
-        int kx = CL + Math.round(hsb[0] * (HUE_W - 1));
-        Draw.rrect(g, kx - 4, 93, 8, 8, 4, 0xFFFFFFFF);
-        Draw.rrect(g, kx - 2, 95, 4, 4, 2, 0xFF000000 | cur);
+        hueBar(g, 93, cur);
 
         Draw.rrect(g, 323, 87, 20, 18, Config.rounded ? 4 : 0, 0xFF000000 | cur);
         String hex = String.format("#%06X", cur);
@@ -449,9 +516,79 @@ public class BombaScreen extends Screen {
         g.fill(349, 102, 349 + Math.round(Draw.width(font, hex, 0.85f)), 103, 0xFF000000 | cur);
 
         sectionLabel(g, "WYŚWIETLANIE", 120);
-        settingRow(g, 0, "Name tag nad głową", "Nick, atak + czas i zdrowie nad głową celu", Config.nameTag);
-        settingRow(g, 1, "Ramka wokół gracza", "Narożniki dookoła modelu gracza", Config.box);
-        settingRow(g, 2, "Dystans przy znaczniku", "Odległość w metrach na końcu linii", Config.distance);
+        rowY(g, 133, "Name tag nad głową", "Nick, atak + czas i zdrowie nad głową celu", Config.nameTag);
+        rowY(g, 154, "Ramka wokół gracza", "Narożniki dookoła modelu gracza", Config.box);
+        rowY(g, 175, "Dystans przy znaczniku", "Odległość w metrach na końcu linii", Config.distance);
+        rowY(g, 196, "Pasek zdrowia", "Pionowy pasek HP po lewej stronie gracza", Config.healthBar);
+
+        sectionLabel(g, "PANEL I ANIMACJE", 224);
+        rowY(g, 237, "Płynne animacje", "Animacja otwarcia i płynne przewijanie", Config.smoothAnim);
+        rowY(g, 258, "Płynne skalowanie", "Zmiana rozmiaru panelu bez skoków", Config.smoothScale);
+        rowY(g, 279, "Własny kolor panelu", "Zamiast motywu użyj koloru z suwaka poniżej", Config.customPanel);
+        sliderRow(g, 305, "Skalowanie panelu: " + Math.round(Config.panelScale * 100) + "%",
+                (Config.panelScale - 0.6f) / 0.9f);
+        txt(g, "Własny kolor", CL, 330, 0xFFC8D0D8, 0.8f);
+        hueBar(g, 341, Config.customColor);
+        Draw.rrect(g, 323, 335, 20, 18, Config.rounded ? 4 : 0, 0xFF000000 | Config.customColor);
+        txt(g, String.format("#%06X", Config.customColor), 349, 340, 0xFFFFFFFF, 0.85f);
+
+        sectionLabel(g, "DŹWIĘKI", 362);
+        rowY(g, 375, "Dźwięki interfejsu", "Kliknięcia, kopiowanie i atak", Config.sounds);
+        sliderRow(g, 398, "Głośność: " + Math.round(Config.volume * 100) + "%", Config.volume);
+
+        sectionLabel(g, "KLAWISZE", 428);
+        button(g, CL, 441, 150, 16,
+                listening ? "Naciśnij klawisz..." : "Klawisz panelu: " + BombaKeybind.keyName(), listening);
+        txt(g, "Kliknij i naciśnij nowy klawisz (Esc anuluje)", CL + 158, 446, 0xFF7C8C94, 0.65f);
+
+        my = saveMy;
+        g.pose().popPose();
+        g.disableScissor();
+        scrollbar(g, SETTINGS_H, 1);
+    }
+
+    private void clickSettings() {
+        for (int i = 0; i < 11; i++) {
+            if (in(CL + i * 19, 59, 15, 15)) {
+                if (i < 10) {
+                    Config.tracerColor = SWATCHES[i];
+                    Config.tracerFollowTheme = false;
+                } else {
+                    Config.tracerFollowTheme = true;
+                }
+                Compat.click();
+                return;
+            }
+        }
+        if (in(CL, 91, HUE_W, 12)) { drag = 1; applyHue(mx); return; }
+        for (int i = 0; i < 4; i++) {
+            if (in(CL, 133 + i * 21, CR - CL, 18)) {
+                if (i == 0) Config.nameTag = !Config.nameTag;
+                else if (i == 1) Config.box = !Config.box;
+                else if (i == 2) Config.distance = !Config.distance;
+                else Config.healthBar = !Config.healthBar;
+                Compat.click();
+                return;
+            }
+        }
+        for (int i = 0; i < 3; i++) {
+            if (in(CL, 237 + i * 21, CR - CL, 18)) {
+                if (i == 0) Config.smoothAnim = !Config.smoothAnim;
+                else if (i == 1) Config.smoothScale = !Config.smoothScale;
+                else Config.customPanel = !Config.customPanel;
+                Compat.click();
+                return;
+            }
+        }
+        if (in(CL - 4, 314, OPA_W + 8, 14)) { drag = 3; applyScale(mx); return; }
+        if (in(CL, 339, HUE_W, 12)) { drag = 4; applyCustomHue(mx); return; }
+        if (in(CL, 375, CR - CL, 18)) {
+            Config.sounds = !Config.sounds;
+            Compat.click();
+            return;
+        }
+        if (in(CL - 4, 407, OPA_W + 8, 14)) { drag = 5; applyVolume(mx); return; }
+        if (in(CL, 441, 150, 16)) { listening = true; Compat.click(); }
     }
 
     // ------------------------------------------------------------------ motywy
@@ -539,7 +676,7 @@ public class BombaScreen extends Screen {
         cx += chipWidth("OWNER") + 4;
         chip(g, cx, cy + 28, "AUTOR", false);
         cx += chipWidth("AUTOR") + 4;
-        chip(g, cx, cy + 28, "v1.1.0", false);
+        chip(g, cx, cy + 28, "v1.2.0", false);
         txt(g, "Twórca i właściciel BombaMod", CL + 52, cy + 41, 0xFFC8D0D8, 0.75f);
         txt(g, "Minecraft 1.21.4 \u00B7 Fabric", CL + 52, cy + 51, 0xFF6C7A82, 0.65f);
 
@@ -611,24 +748,48 @@ public class BombaScreen extends Screen {
 
     // ------------------------------------------------------------------ popup akcji
 
-    private static final int PX = (W - 170) / 2, PY = (H - 92) / 2;
+    private static final int PW = 340, PH = 210, PX = (W - PW) / 2, PY = (H - PH) / 2;
 
     private void drawPopup(GuiGraphics g) {
-        Theme th = Config.theme;
         int acc = Config.accent();
         int rr = Config.rounded ? 8 : 0;
-        Draw.rrectV(g, PX, PY, 170, 92, rr,
-                Draw.argb(Draw.mix(th.base, acc, 0.14f), 0.94f), Draw.argb(th.base, 0.94f));
-        Draw.rrectOutline(g, PX, PY, 170, 92, rr, Draw.argb(acc, 0.65f));
+        float a = 0.94f * animA;
+        Draw.rrectV(g, PX, PY, PW, PH, rr,
+                Draw.argb(Draw.mix(Config.base(), acc, 0.14f), a), Draw.argb(Config.base(), a));
+        Draw.rrectOutline(g, PX, PY, PW, PH, rr, Draw.argb(acc, 0.65f));
 
         Draw.rrect(g, PX + 9, PY + 9, 18, 18, Config.rounded ? 3 : 0, Draw.argb(0x000000, 0.4f));
         head(g, popupId, PX + 10, PY + 10, 16);
         txt(g, popupName, PX + 33, PY + 11, 0xFFFFFFFF, 0.95f);
         txt(g, "Wybierz akcję", PX + 33, PY + 21, 0xFF8C9AA2, 0.7f);
+        if (System.currentTimeMillis() < toastUntil) {
+            float tw = Draw.width(font, toastText, 0.8f);
+            txt(g, toastText, PX + PW - 12 - tw, PY + 14, 0xFF000000 | acc, 0.8f);
+        }
 
-        button(g, PX + 10, PY + 38, 150, 16, "Bomba", true);
-        Draw.centered(g, font, "Atak na " + (Marks.DURATION_MS / 1000) + " s", PX + 85, PY + 58, 0xFF7C8C94, 0.65f);
-        button(g, PX + 58, PY + 72, 54, 12, "Wstecz", false);
+        button(g, PX + 10, PY + 34, PW - 20, 16, "Bomba", true);
+        Draw.centered(g, font, "Atak na " + (Marks.DURATION_MS / 1000) + " s", PX + PW / 2f, PY + 53, 0xFF7C8C94, 0.65f);
+
+        // IP "z wyciekow" - LOSOWE, nieprawdziwe
+        int by = PY + 64;
+        int br = Config.rounded ? 4 : 0;
+        Draw.rrect(g, PX + 10, by, PW - 20, 112, br, Draw.argb(0xFFFFFF, 0.05f));
+        Draw.rrectOutline(g, PX + 10, by, PW - 20, 112, br, Draw.argb(acc, 0.35f));
+        String lab = "IP Z WYCIEKÓW";
+        txt(g, lab, PX + 16, by + 5, 0xFF000000 | acc, 0.7f);
+        chip(g, PX + 16 + Math.round(Draw.width(font, lab, 0.7f)) + 5, by + 4, "losowe", false);
+        if (leak == null) leak = FakeIp.forNick(popupName);
+        txt(g, leak.ip(), PX + 16, by + 17, 0xFFFFFFFF, 1.2f);
+        button(g, PX + PW - 16 - 62, by + 15, 62, 12, "Kopiuj IP", false);
+        txt(g, "Serwery (" + leak.servers().size() + ")", PX + 16, by + 33, 0xFF8C9AA2, 0.7f);
+        for (int i = 0; i < leak.servers().size(); i++) {
+            int col = i / 8, row = i % 8;
+            txt(g, "\u2022 " + leak.servers().get(i) + "  " + leak.ips().get(i),
+                    PX + 16 + col * 150, by + 44 + row * 8, 0xFFE0E6EA, 0.65f);
+        }
+
+        button(g, PX + 10, PY + 190, 70, 12, "Kopiuj nick", false);
+        button(g, PX + PW - 10 - 54, PY + 190, 54, 12, "Wstecz", false);
     }
 
     // ------------------------------------------------------------------ wejscie
@@ -637,6 +798,21 @@ public class BombaScreen extends Screen {
         float t = (float) Math.max(0, Math.min(1, (lx - CL) / (HUE_W - 1)));
         Config.tracerColor = Color.HSBtoRGB(t, 0.75f, 1f) & 0xFFFFFF;
         Config.tracerFollowTheme = false;
+    }
+
+    private void applyScale(double lx) {
+        float t = (float) Math.max(0, Math.min(1, (lx - CL) / OPA_W));
+        Config.panelScale = Math.round((0.6f + 0.9f * t) * 20f) / 20f;
+    }
+
+    private void applyCustomHue(double lx) {
+        float t = (float) Math.max(0, Math.min(1, (lx - CL) / (HUE_W - 1)));
+        Config.customColor = Color.HSBtoRGB(t, 0.75f, 1f) & 0xFFFFFF;
+        Config.customPanel = true;
+    }
+
+    private void applyVolume(double lx) {
+        Config.volume = (float) Math.max(0, Math.min(1, (lx - CL) / OPA_W));
     }
 
     private void applyOpacity(double lx) {
@@ -651,12 +827,20 @@ public class BombaScreen extends Screen {
         my = (mouseY - oy) / ui;
 
         if (popupId != null) {
-            if (in(PX + 10, PY + 38, 150, 16)) {
+            if (in(PX + 10, PY + 34, PW - 20, 16)) {
                 Marks.mark(popupId, popupName);
+                Compat.boom();
                 popupId = null;
                 onClose();
-            } else if (in(PX + 58, PY + 72, 54, 12)) {
+            } else if (in(PX + PW - 16 - 62, PY + 64 + 15, 62, 12)) {
+                Compat.copy(leak.ip());
+                toast("Skopiowano IP");
+            } else if (in(PX + 10, PY + 190, 70, 12)) {
+                Compat.copy(popupName);
+                toast("Skopiowano nick");
+            } else if (in(PX + PW - 10 - 54, PY + 190, 54, 12)) {
                 popupId = null;
+                Compat.click();
             }
             return true;
         }
@@ -666,6 +850,8 @@ public class BombaScreen extends Screen {
             if (in(6, 41 + i * 22, 80, 20)) {
                 tab = tabs[i];
                 scroll = 0;
+                scrollT = 0;
+                Compat.click();
                 return true;
             }
         }
@@ -680,6 +866,8 @@ public class BombaScreen extends Screen {
                         if (in(CL, y, CR - CL - 6, ROW_H)) {
                             popupId = list.get(i).id();
                             popupName = list.get(i).name();
+                            leak = FakeIp.forNick(popupName);
+                            Compat.click();
                             return true;
                         }
                     }
@@ -698,29 +886,11 @@ public class BombaScreen extends Screen {
                 }
             }
             case USTAWIENIA -> {
-                for (int i = 0; i < 11; i++) {
-                    if (in(CL + i * 19, 59, 15, 15)) {
-                        if (i < 10) {
-                            Config.tracerColor = SWATCHES[i];
-                            Config.tracerFollowTheme = false;
-                        } else {
-                            Config.tracerFollowTheme = true;
-                        }
-                        return true;
-                    }
-                }
-                if (in(CL, 91, HUE_W, 12)) {
-                    drag = 1;
-                    applyHue(mx);
-                    return true;
-                }
-                for (int i = 0; i < 3; i++) {
-                    if (in(CL, 133 + i * 21, CR - CL, 18)) {
-                        if (i == 0) Config.nameTag = !Config.nameTag;
-                        else if (i == 1) Config.box = !Config.box;
-                        else Config.distance = !Config.distance;
-                        return true;
-                    }
+                if (my >= LIST_TOP && my < LIST_BOTTOM) {
+                    double sv = my;
+                    my = my + scroll;
+                    clickSettings();
+                    my = sv;
                 }
             }
             case MOTYWY -> {
@@ -728,6 +898,8 @@ public class BombaScreen extends Screen {
                 for (int i = 0; i < themes.length; i++) {
                     if (in(CL + (i % 3) * 121, 44 + (i / 3) * 32, 115, 26)) {
                         Config.theme = themes[i];
+                        Config.customPanel = false;
+                        Compat.click();
                         return true;
                     }
                 }
@@ -758,18 +930,22 @@ public class BombaScreen extends Screen {
         double lx = (mouseX - ox) / ui;
         if (drag == 1) { applyHue(lx); return true; }
         if (drag == 2) { applyOpacity(lx); return true; }
+        if (drag == 3) { applyScale(lx); return true; }
+        if (drag == 4) { applyCustomHue(lx); return true; }
+        if (drag == 5) { applyVolume(lx); return true; }
         return super.mouseDragged(mouseX, mouseY, btn, dx, dy);
     }
 
     @Override
     public boolean mouseReleased(double mouseX, double mouseY, int btn) {
+        if (drag == 5) Compat.click();
         drag = 0;
         return super.mouseReleased(mouseX, mouseY, btn);
     }
 
     @Override
     public boolean mouseScrolled(double mouseX, double mouseY, double scrollX, double scrollY) {
-        if (popupId == null) scroll = Math.max(0, scroll - (float) scrollY * 18f);
+        if (popupId == null) scrollT = Math.max(0, Math.min(currentMax(), scrollT - (float) scrollY * 18f));
         return true;
     }
 
@@ -778,6 +954,7 @@ public class BombaScreen extends Screen {
         if (popupId == null && tab == Tab.GRACZE && c >= 32 && c != 127 && search.length() < 20) {
             search += c;
             scroll = 0;
+            scrollT = 0;
             return true;
         }
         return super.charTyped(c, mods);
@@ -785,6 +962,14 @@ public class BombaScreen extends Screen {
 
     @Override
     public boolean keyPressed(int key, int scan, int mods) {
+        if (listening) {
+            listening = false;
+            if (key != GLFW.GLFW_KEY_ESCAPE) {
+                BombaKeybind.rebind(key, scan);
+                Compat.ding();
+            }
+            return true;
+        }
         if (key == GLFW.GLFW_KEY_ESCAPE && popupId != null) {
             popupId = null;
             return true;
@@ -792,6 +977,7 @@ public class BombaScreen extends Screen {
         if (key == GLFW.GLFW_KEY_BACKSPACE && popupId == null && tab == Tab.GRACZE && !search.isEmpty()) {
             search = search.substring(0, search.length() - 1);
             scroll = 0;
+            scrollT = 0;
             return true;
         }
         return super.keyPressed(key, scan, mods);

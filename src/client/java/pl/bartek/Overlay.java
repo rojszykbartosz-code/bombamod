@@ -1,15 +1,15 @@
 package pl.bartek;
 
-import net.minecraft.client.Camera;
-import net.minecraft.client.Minecraft;
-import net.minecraft.client.gui.Font;
-import net.minecraft.client.gui.GuiGraphics;
-import net.minecraft.world.entity.player.Player;
-import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3f;
 import pl.bartek.gui.Draw;
 
 import java.util.List;
+import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.Font;
+import net.minecraft.client.gui.GuiGraphics;
+import net.minecraft.client.Camera;
 
 /**
  * Rysuje na HUD-zie znacznik oznaczonego gracza: tracer, ramke w narozach,
@@ -83,6 +83,18 @@ public final class Overlay {
                 g.fill(x1 - len, y0, x1, y0 + 1, col); g.fill(x1 - 1, y0, x1, y0 + len, col);
                 g.fill(x0, y1 - 1, x0 + len, y1, col); g.fill(x0, y1 - len, x0 + 1, y1, col);
                 g.fill(x1 - len, y1 - 1, x1, y1, col); g.fill(x1 - 1, y1 - len, x1, y1, col);
+            }
+
+            // pasek zdrowia (pionowy, po lewej od ramki)
+            if (Config.healthBar) {
+                float max = Math.max(1f, p.getMaxHealth());
+                float ratio = Math.max(0f, Math.min(1f, p.getHealth() / max));
+                int bx = Math.round(minX) - 5, top = Math.round(minY), bot = Math.round(maxY);
+                int hgt = Math.max(4, bot - top);
+                g.fill(bx - 1, top - 1, bx + 3, bot + 1, Draw.argb(0x000000, 0.65f));
+                int fillH = Math.round(hgt * ratio);
+                int col = 0xFF000000 | Draw.mix(0xFF3B3B, 0x3DDC6B, ratio);
+                g.fill(bx, bot - fillH, bx + 2, bot, col);
             }
 
             // name tag nad glowa

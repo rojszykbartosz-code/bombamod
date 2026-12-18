@@ -3,7 +3,7 @@
   "id": "bartekfx",
   "version": "${version}",
   "name": "BombaMod",
-  "description": "Kosmetyczny panel BombaMod: lista graczy, motywy i lokalny znacznik (tracer + name tag). Nic nie jest wysyłane na serwer.",
+  "description": "Panel BombaMod: lista graczy, motywy, lokalny znacznik (tracer + name tag), losowe (nieprawdziwe) IP w panelu i komenda /find. Nic nie jest wysyłane na serwer.",
   "authors": ["niksyy"],
   "license": "MIT",
   "environment": "client",
